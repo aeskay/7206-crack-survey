@@ -92,11 +92,15 @@ const DataEntry = ({ sections, surveyDays, cracks, onUpload, onDelete, onUpdate,
         if (!newDayName.trim()) return;
 
         const dateStr = new Date().toISOString().split('T')[0];
+        const nextOrderIndex = surveyDays.length > 0
+            ? Math.max(...surveyDays.map(d => d.order_index ?? 0)) + 1
+            : 0;
 
         const createdDay = await onAddDay({
             name: newDayName.trim(),
             date: dateStr,
-            color: color
+            color: color,
+            order_index: nextOrderIndex
         });
 
         setNewDayName('');
@@ -154,7 +158,7 @@ const DataEntry = ({ sections, surveyDays, cracks, onUpload, onDelete, onUpdate,
             const draggedDay = newOrder[draggedItemIndex];
             newOrder.splice(draggedItemIndex, 1);
             newOrder.splice(dragOverItemIndex, 0, draggedDay);
-            onReorderDays(newOrder.map(d => d.id));
+            onReorderDays(newOrder);
         }
         setDraggedItemIndex(null);
         setDragOverItemIndex(null);
@@ -174,7 +178,7 @@ const DataEntry = ({ sections, surveyDays, cracks, onUpload, onDelete, onUpdate,
         newOrder[index] = newOrder[targetIndex];
         newOrder[targetIndex] = temp;
 
-        onReorderDays(newOrder.map(d => d.id));
+        onReorderDays(newOrder);
     };
 
 

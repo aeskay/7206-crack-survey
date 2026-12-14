@@ -224,8 +224,11 @@ function App() {
             body: JSON.stringify(day)
         });
         if (res.ok) {
-            fetchProjectData(activeProject.id);
+            const created = await res.json();
+            await fetchProjectData(activeProject.id);
+            return created;
         }
+        return null;
     };
 
     const handleUploadCracks = async (dayId, distances) => {
@@ -296,14 +299,48 @@ function App() {
         fetchProjectData(activeProject.id);
     };
 
-    const handleReorderDays = async (reorderedDays) => {
-        const dayIds = reorderedDays.map(d => d.id);
-        await fetch(`${API_BASE}/projects/${activeProject.id}/survey-days/reorder`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(dayIds)
-        });
-        setData(prev => ({ ...prev, survey_days: reorderedDays }));
+    const handleReorderDays = async (reordered) => {
+        if (!Array.isArray(reordered) || reordered.length === 0) return;
+
+        let reorderedDays;
+        let dayIds;
+        if (typeof reordered[0] === 'object' && reordered[0] !== null) {
+            reorderedDays = reordered.map((d, idx) => ({ ...d, order_index: idx }));
+            dayIds = reorderedDays.map(d => d.id);
+        } else {
+            dayIds = reordered;
+            const byId = new Map((data.survey_days || []).map(d => [d.id, d]));
+            reorderedDays = dayIds
+                .map((id, idx) => {
+                    const existing = byId.get(id);
+                    return existing ? { ...existing, order_index: idx } : null;
+                })
+                .filter(Boolean);
+        }
+
+        if (dayIds.some(id => id == null)) {
+            console.error("Invalid survey day IDs for reorder:", dayIds);
+            return;
+        }
+
+        const previousDays = data.survey_days;
+        if (reorderedDays.length === dayIds.length) {
+            setData(prev => ({ ...prev, survey_days: reorderedDays }));
+        }
+
+        try {
+            const res = await fetch(`${API_BASE}/projects/${activeProject.id}/survey-days/reorder`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(dayIds)
+            });
+            if (!res.ok) {
+                throw new Error(`Failed to reorder survey days (${res.status})`);
+            }
+        } catch (err) {
+            console.error("Failed to reorder survey days:", err);
+            setData(prev => ({ ...prev, survey_days: previousDays }));
+        }
     };
 
     const handleUpdateProject = async (projectId, name) => {
