@@ -4,6 +4,7 @@ import {
     readSheetRows,
     inspectTableStructure,
     processTemperatureSeries,
+    parseDateTimeToMs,
     formatDateTime
 } from '../utils/temperatureParser';
 

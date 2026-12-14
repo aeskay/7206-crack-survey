@@ -126,7 +126,11 @@ function App() {
 
     useEffect(() => {
         if (activeProject && isAuthorized) {
+            setConflicts([]);
             fetchProjectData(activeProject.id);
+        } else {
+            setConflicts([]);
+            setData({ sections: [], survey_days: [], cracks: [], tolerance: 0.1 });
         }
     }, [activeProject, isAuthorized]);
 
@@ -213,7 +217,8 @@ function App() {
             fetchProjectData(activeProject.id);
             setActiveTab('data');
         } else {
-            console.error("Failed to update sections");
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `Failed to update sections (${res.status})`);
         }
     };
 
@@ -238,26 +243,39 @@ function App() {
             body: JSON.stringify(distances)
         });
         const resData = await res.json();
+        fetchProjectData(activeProject.id);
         if (resData.status === 'conflict') {
             setConflicts(resData.conflicts);
         } else {
-            fetchProjectData(activeProject.id);
             setConflicts([]);
         }
+        return resData.status;
     };
 
-    const handleResolveConflict = async (resolution) => {
-        const remaining = conflicts.filter(c => c !== resolution.conflict);
+    const handleResolveConflict = async (indexOrResolution, type) => {
+        let index = indexOrResolution;
+        let action = type;
+        let conflict;
+        if (typeof indexOrResolution === 'object' && indexOrResolution !== null) {
+            conflict = indexOrResolution.conflict;
+            action = indexOrResolution.action;
+            index = conflicts.indexOf(conflict);
+        } else {
+            conflict = conflicts[index];
+        }
+        if (!conflict) return;
+
+        const remaining = conflicts.filter((_, i) => i !== index);
         setConflicts(remaining);
 
         await fetch(`${API_BASE}/projects/${activeProject.id}/resolve-conflicts`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify([{
-                type: resolution.action,
-                new_distance: resolution.conflict.new_distance,
-                day_id: resolution.conflict.day_id,
-                existing_id: resolution.conflict.existing_crack.id
+                type: action,
+                new_distance: conflict.new_distance,
+                day_id: conflict.day_id,
+                existing_id: conflict.existing_crack.id
             }])
         });
 
@@ -267,6 +285,7 @@ function App() {
     };
 
     const handleDeleteDay = async (dayId) => {
+        if (!window.confirm("Are you sure you want to delete this survey day and all its measurements? This cannot be undone.")) return;
         await fetch(`${API_BASE}/projects/${activeProject.id}/survey-days/${dayId}`, { method: 'DELETE' });
         fetchProjectData(activeProject.id);
     };

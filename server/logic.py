@@ -249,6 +249,7 @@ def delete_project(project_id: int):
     batch_delete_docs(client.collection("survey_days").where(filter=FieldFilter("project_id", "==", project_id)).get())
     batch_delete_docs(client.collection("sections").where(filter=FieldFilter("project_id", "==", project_id)).get())
     batch_delete_docs(client.collection("project_metadata").where(filter=FieldFilter("project_id", "==", project_id)).get())
+    client.collection("project_temperatures").document(str(project_id)).delete()
     client.collection("projects").document(str(project_id)).delete()
 
 def duplicate_project(project_id: int, options: Optional[DuplicateProjectOptions] = None) -> dict:

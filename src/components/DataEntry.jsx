@@ -38,6 +38,15 @@ const DataEntry = ({ sections, surveyDays, cracks, onUpload, onDelete, onUpdate,
         if (selectedDay) setColor(selectedDay.color);
     }, [selectedDay?.id]);
 
+    // Clear selection if the active day was deleted or no longer exists
+    useEffect(() => {
+        if (dayId && !selectedDay) {
+            setDayId('');
+            setSelected(new Set());
+            setEditingDayName(false);
+        }
+    }, [dayId, selectedDay]);
+
     const handleUpload = async () => {
         if (!dayId) return;
         const distances = bulkData

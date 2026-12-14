@@ -284,7 +284,7 @@ const FrequencyChart = ({ cracks, surveyDays, sections }) => {
                                             <button
                                                 onClick={() => {
                                                     const gd = document.getElementById(`freq-sec-${idx}`);
-                                                    exportPlotlyDataToCsv(gd, `freq-${sec.name.replace(/\\s+/g, '-').toLowerCase()}`);
+                                                    exportPlotlyDataToCsv(gd, `freq-${sec.name.replace(/\s+/g, '-').toLowerCase()}`);
                                                 }}
                                                 title="Export data as CSV"
                                                 style={{

@@ -309,7 +309,7 @@ const SCurveChart = ({ cracks, surveyDays, sections }) => {
                       <button
                         onClick={() => {
                             const gd = document.getElementById(`scurve-sec-${idx}`);
-                            exportPlotlyDataToCsv(gd, `scurve-${sec.name.replace(/\\s+/g, '-').toLowerCase()}`);
+                            exportPlotlyDataToCsv(gd, `scurve-${sec.name.replace(/\s+/g, '-').toLowerCase()}`);
                         }}
                         title="Export data as CSV"
                         style={{

@@ -684,7 +684,7 @@ const PavementChart = ({ sections, cracks, surveyDays }) => {
                                             </button>
                                             <button
                                                 onClick={() => {
-                                                    exportCracksToCsv(cracks, surveyDays, [sec], visibleDays, `cracks-${sec.name.replace(/\\s+/g, '-').toLowerCase()}`);
+                                                    exportCracksToCsv(cracks, surveyDays, [sec], visibleDays, `cracks-${sec.name.replace(/\s+/g, '-').toLowerCase()}`);
                                                 }}
                                                 title="Export data as CSV"
                                                 style={{
