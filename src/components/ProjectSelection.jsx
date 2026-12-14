@@ -1,5 +1,50 @@
 import React, { useState } from 'react';
 
+const CLONE_OPTION_ITEMS = [
+    {
+        key: 'sections',
+        label: 'Sections',
+        description: 'Section names and steel ratios (%)',
+    },
+    {
+        key: 'section_limits',
+        label: 'Section Limits',
+        description: 'Start DMI and End DMI boundaries (resets to 0 if unchecked)',
+        indent: true,
+    },
+    {
+        key: 'survey_days',
+        label: 'Survey Days',
+        description: 'Day names, dates, and display order',
+    },
+    {
+        key: 'cracks',
+        label: 'Crack Data',
+        description: 'Recorded crack DMI distances (requires Survey Days)',
+        indent: true,
+    },
+    {
+        key: 'colors',
+        label: 'Colors',
+        description: 'Custom colors for sections, survey days, and temperature line',
+    },
+    {
+        key: 'temperature_data',
+        label: 'Temperature Data',
+        description: 'Uploaded temperature dataset and file summary',
+    },
+    {
+        key: 'chart_settings',
+        label: 'Chart & Axis Settings',
+        description: 'Spacing/tick modes, Y-axis bounds, and temperature overlay settings',
+    },
+];
+
+const DEFAULT_CLONE_OPTIONS = CLONE_OPTION_ITEMS.reduce((acc, item) => {
+    acc[item.key] = true;
+    return acc;
+}, {});
+
 const ProjectSelection = ({ projects, isLoading, onSelectProject, onCreateProject, onUpdateProject, onDeleteProject, onDuplicateProject }) => {
     const [newProjectName, setNewProjectName] = useState('');
     const [isCreating, setIsCreating] = useState(false);
@@ -7,6 +52,67 @@ const ProjectSelection = ({ projects, isLoading, onSelectProject, onCreateProjec
     const [editName, setEditName] = useState('');
     const [deletingProject, setDeletingProject] = useState(null);
     const [deleteConfirm, setDeleteConfirm] = useState('');
+    const [cloningProject, setCloningProject] = useState(null);
+    const [cloneName, setCloneName] = useState('');
+    const [cloneOptions, setCloneOptions] = useState(DEFAULT_CLONE_OPTIONS);
+    const [isCloning, setIsCloning] = useState(false);
+    const [cloneError, setCloneError] = useState('');
+
+    const openCloneModal = (project) => {
+        setCloningProject(project);
+        setCloneName(`${project.name} (Copy)`);
+        setCloneOptions({ ...DEFAULT_CLONE_OPTIONS });
+        setCloneError('');
+    };
+
+    const toggleCloneOption = (key) => {
+        if (isCloning) return;
+        setCloneOptions(prev => {
+            const nextValue = !prev[key];
+            const next = { ...prev, [key]: nextValue };
+            if (key === 'sections' && !nextValue) {
+                next.section_limits = false;
+            } else if (key === 'section_limits' && nextValue) {
+                next.sections = true;
+            } else if (key === 'survey_days' && !nextValue) {
+                next.cracks = false;
+            } else if (key === 'cracks' && nextValue) {
+                next.survey_days = true;
+            }
+            return next;
+        });
+    };
+
+    const selectedCloneCount = CLONE_OPTION_ITEMS.filter(item => cloneOptions[item.key]).length;
+    const allCloneSelected = selectedCloneCount === CLONE_OPTION_ITEMS.length;
+
+    const handleToggleSelectAll = () => {
+        if (isCloning) return;
+        const target = !allCloneSelected;
+        const next = {};
+        for (const item of CLONE_OPTION_ITEMS) {
+            next[item.key] = target;
+        }
+        setCloneOptions(next);
+    };
+
+    const handleCloneSubmit = async (e) => {
+        e.preventDefault();
+        if (!cloningProject || isCloning || !cloneName.trim()) return;
+        setIsCloning(true);
+        setCloneError('');
+        try {
+            await onDuplicateProject(cloningProject.id, {
+                name: cloneName.trim(),
+                ...cloneOptions
+            });
+            setCloningProject(null);
+        } catch (err) {
+            setCloneError(err?.message || 'Failed to clone project. Please try again.');
+        } finally {
+            setIsCloning(false);
+        }
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
@@ -157,8 +263,8 @@ const ProjectSelection = ({ projects, isLoading, onSelectProject, onCreateProjec
                                         ✏️
                                     </button>
                                     <button
-                                        onClick={() => onDuplicateProject(project.id)}
-                                        title="Duplicate"
+                                        onClick={() => openCloneModal(project)}
+                                        title="Clone / Duplicate"
                                         style={{ background: 'none', border: 'none', padding: '5px', cursor: 'pointer', color: '#64748b' }}
                                     >
                                         👯
@@ -295,12 +401,185 @@ const ProjectSelection = ({ projects, isLoading, onSelectProject, onCreateProjec
                             </div>
                             <div style={{ display: 'flex', gap: '0.75rem' }}>
                                 <button type="button" onClick={() => setDeletingProject(null)} style={secondaryButtonStyle}>Cancel</button>
-                                <button
+                                    <button
                                     type="submit"
                                     disabled={deleteConfirm !== 'DELETE'}
                                     style={{ ...primaryButtonStyle, background: deleteConfirm === 'DELETE' ? '#ef4444' : '#fee2e2', color: deleteConfirm === 'DELETE' ? '#fff' : '#ef4444', cursor: deleteConfirm === 'DELETE' ? 'pointer' : 'not-allowed' }}
                                 >
                                     Permanently Delete
+                                </button>
+                            </div>
+                        </form>
+                    </Modal>
+                )}
+
+                {cloningProject && (
+                    <Modal
+                        title="Clone Project"
+                        maxWidth="520px"
+                        onClose={isCloning ? undefined : () => setCloningProject(null)}
+                    >
+                        <form onSubmit={handleCloneSubmit}>
+                            <p style={{ fontSize: '0.875rem', color: '#64748b', marginTop: '-0.75rem', marginBottom: '1.25rem' }}>
+                                Copying from <strong style={{ color: '#1e293b' }}>{cloningProject.name}</strong>. Choose what you want to bring into the new project.
+                            </p>
+
+                            <div style={{ marginBottom: '1.25rem' }}>
+                                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#64748b', marginBottom: '0.4rem' }}>
+                                    New Project Name
+                                </label>
+                                <input
+                                    autoFocus
+                                    type="text"
+                                    maxLength={200}
+                                    disabled={isCloning}
+                                    value={cloneName}
+                                    onChange={(e) => setCloneName(e.target.value)}
+                                    placeholder="e.g. Huntsville 15 (Copy)"
+                                    style={inputStyle}
+                                />
+                            </div>
+
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                marginBottom: '0.65rem'
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                        What to Copy
+                                    </span>
+                                    <span style={{
+                                        fontSize: '0.75rem',
+                                        fontWeight: 600,
+                                        color: '#2563eb',
+                                        background: '#eff6ff',
+                                        padding: '0.15rem 0.5rem',
+                                        borderRadius: '999px'
+                                    }}>
+                                        {selectedCloneCount} / {CLONE_OPTION_ITEMS.length}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={isCloning}
+                                    onClick={handleToggleSelectAll}
+                                    style={{
+                                        background: 'transparent',
+                                        border: '1px solid #cbd5e1',
+                                        color: '#2563eb',
+                                        padding: '0.25rem 0.65rem',
+                                        borderRadius: '6px',
+                                        fontSize: '0.78rem',
+                                        fontWeight: 600,
+                                        cursor: isCloning ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    {allCloneSelected ? 'Deselect All' : 'Select All'}
+                                </button>
+                            </div>
+
+                            <div style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.45rem',
+                                maxHeight: '320px',
+                                overflowY: 'auto',
+                                paddingRight: '0.2rem',
+                                marginBottom: '1.25rem'
+                            }}>
+                                {CLONE_OPTION_ITEMS.map((item) => {
+                                    const checked = Boolean(cloneOptions[item.key]);
+                                    return (
+                                        <label
+                                            key={item.key}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'flex-start',
+                                                gap: '0.65rem',
+                                                marginLeft: item.indent ? '1.35rem' : '0',
+                                                padding: '0.6rem 0.75rem',
+                                                borderRadius: '10px',
+                                                border: `1px solid ${checked ? '#bfdbfe' : '#e2e8f0'}`,
+                                                background: checked ? '#f8fafc' : '#ffffff',
+                                                cursor: isCloning ? 'not-allowed' : 'pointer',
+                                                textTransform: 'none',
+                                                letterSpacing: 'normal',
+                                                marginBottom: 0,
+                                                transition: 'border-color 0.15s, background 0.15s'
+                                            }}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                disabled={isCloning}
+                                                onChange={() => toggleCloneOption(item.key)}
+                                                style={{
+                                                    width: '17px',
+                                                    height: '17px',
+                                                    padding: 0,
+                                                    margin: '2px 0 0 0',
+                                                    flexShrink: 0,
+                                                    cursor: isCloning ? 'not-allowed' : 'pointer',
+                                                    accentColor: '#2563eb'
+                                                }}
+                                            />
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+                                                <span style={{
+                                                    fontSize: '0.9rem',
+                                                    fontWeight: 600,
+                                                    color: checked ? '#0f172a' : '#475569'
+                                                }}>
+                                                    {item.indent ? '↳ ' : ''}{item.label}
+                                                </span>
+                                                <span style={{
+                                                    fontSize: '0.78rem',
+                                                    fontWeight: 400,
+                                                    color: '#64748b',
+                                                    lineHeight: 1.35
+                                                }}>
+                                                    {item.description}
+                                                </span>
+                                            </div>
+                                        </label>
+                                    );
+                                })}
+                            </div>
+
+                            {cloneError && (
+                                <div style={{
+                                    background: '#fef2f2',
+                                    border: '1px solid #fecaca',
+                                    color: '#b91c1c',
+                                    padding: '0.6rem 0.75rem',
+                                    borderRadius: '8px',
+                                    fontSize: '0.85rem',
+                                    marginBottom: '1rem'
+                                }}>
+                                    {cloneError}
+                                </div>
+                            )}
+
+                            <div style={{ display: 'flex', gap: '0.75rem' }}>
+                                <button
+                                    type="button"
+                                    disabled={isCloning}
+                                    onClick={() => setCloningProject(null)}
+                                    style={secondaryButtonStyle}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isCloning || !cloneName.trim()}
+                                    style={{
+                                        ...primaryButtonStyle,
+                                        opacity: (isCloning || !cloneName.trim()) ? 0.65 : 1,
+                                        cursor: (isCloning || !cloneName.trim()) ? 'not-allowed' : 'pointer'
+                                    }}
+                                >
+                                    {isCloning ? 'Cloning...' : 'Clone Project'}
                                 </button>
                             </div>
                         </form>
@@ -346,7 +625,7 @@ const ProjectSelection = ({ projects, isLoading, onSelectProject, onCreateProjec
     );
 };
 
-const Modal = ({ title, children, onClose }) => (
+const Modal = ({ title, children, onClose, maxWidth = '400px' }) => (
     <div style={{
         position: 'fixed',
         top: 0, left: 0, right: 0, bottom: 0,
@@ -355,6 +634,7 @@ const Modal = ({ title, children, onClose }) => (
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        padding: '1rem',
         zIndex: 1000
     }}>
         <div style={{
@@ -362,10 +642,32 @@ const Modal = ({ title, children, onClose }) => (
             padding: '2rem',
             borderRadius: '20px',
             width: '100%',
-            maxWidth: '400px',
+            maxWidth,
+            maxHeight: '90vh',
+            overflowY: 'auto',
             boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)'
         }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem' }}>{title}</h3>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0 }}>{title}</h3>
+                {onClose && (
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Close modal"
+                        style={{
+                            background: 'transparent',
+                            border: 'none',
+                            color: '#64748b',
+                            fontSize: '1.35rem',
+                            lineHeight: 1,
+                            padding: '0.2rem 0.45rem',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        ×
+                    </button>
+                )}
+            </div>
             {children}
         </div>
     </div>

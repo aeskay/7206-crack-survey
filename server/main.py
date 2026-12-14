@@ -10,10 +10,10 @@ if server_dir not in sys.path:
 from fastapi import FastAPI, HTTPException, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from google.cloud.firestore import FieldFilter
 import logic
-from models import Section, SurveyDay, Crack, ProjectMetadata
+from models import Section, SurveyDay, Crack, ProjectMetadata, DuplicateProjectOptions
 from database import db
 
 app = FastAPI()
@@ -60,8 +60,11 @@ def delete_project(project_id: int):
     return {"status": "success"}
 
 @app.post("/projects/{project_id}/duplicate")
-def duplicate_project(project_id: int):
-    return logic.duplicate_project(project_id)
+def duplicate_project(project_id: int, options: Optional[DuplicateProjectOptions] = Body(default=None)):
+    result = logic.duplicate_project(project_id, options)
+    if not result:
+        raise HTTPException(status_code=404, detail="Project not found or could not be duplicated")
+    return result
 
 @app.get("/projects/{project_id}/data", response_model=ProjectMetadata)
 def get_data(project_id: int):

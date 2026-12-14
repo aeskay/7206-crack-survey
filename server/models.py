@@ -37,3 +37,14 @@ class ProjectMetadata(BaseModel):
     cracks: List[Crack] = []
     tolerance: float = 0.1 # ft
     project_id: int
+
+class DuplicateProjectOptions(BaseModel):
+    name: Optional[str] = None
+    sections: bool = True
+    section_limits: bool = True
+    survey_days: bool = True
+    cracks: bool = True
+    colors: bool = True
+    temperature_data: bool = True
+    chart_settings: bool = True
+    tolerance: bool = True

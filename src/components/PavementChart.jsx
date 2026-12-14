@@ -26,7 +26,7 @@ const MINI_AXIS_Y = MINI_STATION_Y + 20;
 
 
 const scale = (dist, total) =>
-    (dist / total) * (VB_WIDTH - 2 * PADDING) + PADDING;
+    total > 0 ? (dist / total) * (VB_WIDTH - 2 * PADDING) + PADDING : PADDING;
 
 // Pick a round tick interval based on the span being displayed
 const getTickInterval = (span) => {
@@ -53,8 +53,10 @@ const SectionMiniChart = React.forwardRef(({ section, cracks, surveyDays, visibl
     const COUNT_Y = MINI_BAR_Y + MINI_BAR_H + 34;
 
     const miniScale = (dist) =>
-        ((dist - section.start_station) / secLength) *
-        (MINI_VB_WIDTH - 2 * MINI_PADDING) + MINI_PADDING;
+        secLength > 0
+            ? ((dist - section.start_station) / secLength) *
+              (MINI_VB_WIDTH - 2 * MINI_PADDING) + MINI_PADDING
+            : MINI_PADDING;
 
     const sectionCracks = cracks.filter(
         (c) =>

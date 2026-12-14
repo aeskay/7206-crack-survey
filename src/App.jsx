@@ -15,6 +15,8 @@ import Login from './components/Login';
 import AccessDenied from './components/AccessDenied';
 import UserManagement from './components/UserManagement';
 import { useProjectTemperature } from './utils/useProjectTemperature';
+import { cloneProjectTemperature } from './utils/temperatureStore';
+import { cloneProjectChartSettings } from './utils/chartSettingsStore';
 import { auth, onAuthStateChanged, signOut, db } from './firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import logo from './assets/logo.png';
@@ -339,16 +341,42 @@ function App() {
         }
     };
 
-    const handleDuplicateProject = async (projectId) => {
+    const handleDuplicateProject = async (projectId, options = null) => {
         try {
-            const res = await fetch(`${API_BASE}/projects/${projectId}/duplicate`, { method: 'POST' });
-            const duplicated = await res.json();
-            if (duplicated && duplicated.id) {
-                setProjects(prev => [duplicated, ...prev]);
-                fetchProjects();
+            const res = await fetch(`${API_BASE}/projects/${projectId}/duplicate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(options || {})
+            });
+            if (!res.ok) {
+                let detail = 'Failed to duplicate project.';
+                try {
+                    const errBody = await res.json();
+                    if (errBody?.detail) detail = errBody.detail;
+                } catch (_) {}
+                throw new Error(detail);
             }
+            const duplicated = await res.json();
+            if (!duplicated || duplicated.id == null) {
+                throw new Error('Failed to duplicate project: invalid server response.');
+            }
+
+            if (options?.chart_settings ?? true) {
+                cloneProjectChartSettings(projectId, duplicated.id);
+            }
+            if (options?.temperature_data ?? true) {
+                cloneProjectTemperature(projectId, duplicated.id, {
+                    copyColors: options?.colors ?? true,
+                    copyChartSettings: options?.chart_settings ?? true
+                }).catch(err => console.warn('Failed to clone local temperature data:', err));
+            }
+
+            setProjects(prev => [duplicated, ...prev]);
+            fetchProjects();
+            return duplicated;
         } catch (err) {
             console.error("Failed to duplicate project:", err);
+            throw err;
         }
     };
 

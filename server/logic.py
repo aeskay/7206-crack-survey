@@ -2,10 +2,22 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
-from models import ProjectMetadata, Crack, Section, SurveyDay, Project
+from models import ProjectMetadata, Crack, Section, SurveyDay, Project, DuplicateProjectOptions
 from database import db
 from google.cloud import firestore
 from google.cloud.firestore import FieldFilter
+
+DEFAULT_SECTION_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#8b5cf6', '#f59e0b', '#0ea5e9', '#db2777', '#14b8a6']
+DEFAULT_DAY_COLORS = ['#2563eb', '#ef4444', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16']
+DEFAULT_TEMP_COLOR = '#dc2626'
+DEFAULT_TEMP_SETTINGS = {
+    "enabled": True,
+    "color": DEFAULT_TEMP_COLOR,
+    "min": "",
+    "max": "",
+    "dtick": "",
+    "yTitle": "Temperature (<sup>o</sup>F)",
+}
 
 def get_db():
     if db is None:
@@ -57,6 +69,23 @@ def batch_delete_docs(docs):
     if count > 0:
         batch.commit()
 
+def batch_set_docs(collection_name: str, items: List[dict]):
+    if not items:
+        return
+    client = get_db()
+    batch = client.batch()
+    count = 0
+    for item in items:
+        ref = client.collection(collection_name).document(str(item["id"]))
+        batch.set(ref, item)
+        count += 1
+        if count >= 450:
+            batch.commit()
+            batch = client.batch()
+            count = 0
+    if count > 0:
+        batch.commit()
+
 def load_data(project_id: int) -> ProjectMetadata:
     client = get_db()
     # Tolerance from project_metadata
@@ -68,12 +97,12 @@ def load_data(project_id: int) -> ProjectMetadata:
     # Sections
     sec_docs = client.collection("sections").where(filter=FieldFilter("project_id", "==", project_id)).get()
     sections = [Section(**s.to_dict()) for s in sec_docs]
-    sections.sort(key=lambda s: s.start_station)
+    sections.sort(key=lambda s: (s.start_station, s.id or 0))
 
     # Survey Days
     day_docs = client.collection("survey_days").where(filter=FieldFilter("project_id", "==", project_id)).get()
     day_dicts = [d.to_dict() for d in day_docs]
-    day_dicts.sort(key=lambda x: x.get("order_index", 0))
+    day_dicts.sort(key=lambda x: (x.get("order_index", 0), x.get("id", 0)))
     survey_days = [SurveyDay(**d) for d in day_dicts]
 
     # Cracks
@@ -222,73 +251,122 @@ def delete_project(project_id: int):
     batch_delete_docs(client.collection("project_metadata").where(filter=FieldFilter("project_id", "==", project_id)).get())
     client.collection("projects").document(str(project_id)).delete()
 
-def duplicate_project(project_id: int) -> dict:
+def duplicate_project(project_id: int, options: Optional[DuplicateProjectOptions] = None) -> dict:
     client = get_db()
     proj_doc = client.collection("projects").document(str(project_id)).get()
     if not proj_doc.exists:
         print(f"Error: Project {project_id} not found for duplication")
         return {}
 
+    opts = options or DuplicateProjectOptions()
     orig_proj = proj_doc.to_dict()
-    data = load_data(project_id)
 
-    new_name = f"{orig_proj.get('name', 'Project')} (Copy)"
+    custom_name = (opts.name or "").strip()
+    new_name = custom_name if custom_name else f"{orig_proj.get('name', 'Project')} (Copy)"
     new_project = create_project(new_name)
+    if not new_project or "id" not in new_project:
+        return {}
     new_id = new_project["id"]
 
-    # Update metadata tolerance
-    meta_docs = client.collection("project_metadata").where(filter=FieldFilter("project_id", "==", new_id)).limit(1).get()
-    if meta_docs:
-        meta_docs[0].reference.update({"tolerance": data.tolerance})
+    # Copy tolerance if requested
+    if opts.tolerance:
+        orig_meta = client.collection("project_metadata").where(filter=FieldFilter("project_id", "==", project_id)).limit(1).get()
+        if orig_meta:
+            tolerance = orig_meta[0].to_dict().get("tolerance", 0.1)
+            new_meta = client.collection("project_metadata").where(filter=FieldFilter("project_id", "==", new_id)).limit(1).get()
+            if new_meta:
+                new_meta[0].reference.update({"tolerance": tolerance})
 
-    # Copy sections
+    # Copy sections if requested
     old_to_new_sec = {}
-    if data.sections:
-        for sec in data.sections:
-            old_id = sec.id
-            sec_dict = json.loads(sec.json())
-            new_sec_id = get_next_id("sections")
-            sec_dict["id"] = new_sec_id
-            sec_dict["project_id"] = new_id
-            client.collection("sections").document(str(new_sec_id)).set(sec_dict)
-            old_to_new_sec[old_id] = new_sec_id
+    copy_limits = opts.sections and opts.section_limits
+    if opts.sections:
+        sec_docs = client.collection("sections").where(filter=FieldFilter("project_id", "==", project_id)).get()
+        orig_sections = [Section(**s.to_dict()) for s in sec_docs]
+        orig_sections.sort(key=lambda s: (s.start_station, s.id or 0))
+        if orig_sections:
+            new_sec_ids = get_next_ids("sections", len(orig_sections))
+            sec_dicts = []
+            for idx, sec in enumerate(orig_sections):
+                old_id = sec.id
+                sec_dict = json.loads(sec.json())
+                new_sec_id = new_sec_ids[idx]
+                sec_dict["id"] = new_sec_id
+                sec_dict["project_id"] = new_id
+                if not opts.section_limits:
+                    sec_dict["start_station"] = 0.0
+                    sec_dict["end_station"] = 0.0
+                if not opts.colors:
+                    sec_dict["color"] = DEFAULT_SECTION_COLORS[idx % len(DEFAULT_SECTION_COLORS)]
+                sec_dicts.append(sec_dict)
+                old_to_new_sec[old_id] = new_sec_id
+            batch_set_docs("sections", sec_dicts)
 
-    # Copy survey days
+    # Copy survey days if requested
     old_to_new_day = {}
-    if data.survey_days:
-        for day in data.survey_days:
-            old_day_id = day.id
-            day_dict = json.loads(day.json())
-            new_day_id = get_next_id("survey_days")
-            day_dict["id"] = new_day_id
-            day_dict["project_id"] = new_id
-            client.collection("survey_days").document(str(new_day_id)).set(day_dict)
-            old_to_new_day[old_day_id] = new_day_id
+    if opts.survey_days:
+        day_docs = client.collection("survey_days").where(filter=FieldFilter("project_id", "==", project_id)).get()
+        day_dicts_orig = [d.to_dict() for d in day_docs]
+        day_dicts_orig.sort(key=lambda x: (x.get("order_index", 0), x.get("id", 0)))
+        orig_days = [SurveyDay(**d) for d in day_dicts_orig]
+        if orig_days:
+            new_day_ids = get_next_ids("survey_days", len(orig_days))
+            day_dicts = []
+            for idx, day in enumerate(orig_days):
+                old_day_id = day.id
+                day_dict = json.loads(day.json())
+                new_day_id = new_day_ids[idx]
+                day_dict["id"] = new_day_id
+                day_dict["project_id"] = new_id
+                if not opts.colors:
+                    day_dict["color"] = DEFAULT_DAY_COLORS[idx % len(DEFAULT_DAY_COLORS)]
+                day_dicts.append(day_dict)
+                old_to_new_day[old_day_id] = new_day_id
+            batch_set_docs("survey_days", day_dicts)
 
-    # Copy cracks
-    if data.cracks:
+    # Copy cracks if both cracks and survey_days are requested (cracks require a valid day_id)
+    if opts.cracks and opts.survey_days and old_to_new_day:
+        crack_docs = client.collection("cracks").where(filter=FieldFilter("project_id", "==", project_id)).get()
+        orig_cracks = [Crack(**c.to_dict()) for c in crack_docs]
+        orig_cracks.sort(key=lambda c: c.distance)
         crack_dicts = []
-        new_crack_ids = get_next_ids("cracks", len(data.cracks))
-        for idx, crack in enumerate(data.cracks):
+        for crack in orig_cracks:
+            mapped_day_id = old_to_new_day.get(crack.day_id)
+            if mapped_day_id is None:
+                continue
             c_dict = json.loads(crack.json())
-            c_dict["id"] = new_crack_ids[idx]
             c_dict["project_id"] = new_id
-            c_dict["section_id"] = old_to_new_sec.get(c_dict["section_id"])
-            c_dict["day_id"] = old_to_new_day.get(c_dict["day_id"])
+            c_dict["day_id"] = mapped_day_id
+            c_dict["section_id"] = old_to_new_sec.get(c_dict.get("section_id")) if copy_limits else None
             crack_dicts.append(c_dict)
 
-        batch = client.batch()
-        count = 0
-        for cd in crack_dicts:
-            ref = client.collection("cracks").document(str(cd["id"]))
-            batch.set(ref, cd)
-            count += 1
-            if count >= 450:
-                batch.commit()
-                batch = client.batch()
-                count = 0
-        if count > 0:
-            batch.commit()
+        if crack_dicts:
+            new_crack_ids = get_next_ids("cracks", len(crack_dicts))
+            for idx, cd in enumerate(crack_dicts):
+                cd["id"] = new_crack_ids[idx]
+            batch_set_docs("cracks", crack_dicts)
+
+    # Copy temperature data if requested
+    if opts.temperature_data:
+        temp_doc = client.collection("project_temperatures").document(str(project_id)).get()
+        if temp_doc.exists:
+            temp_raw = temp_doc.to_dict() or {}
+            if temp_raw.get("fileName") and isinstance(temp_raw.get("data"), list):
+                temp_dict = dict(temp_raw)
+                temp_dict["projectId"] = new_id
+                temp_dict["updatedAt"] = datetime.now(timezone.utc).isoformat()
+                orig_settings = temp_raw.get("settings") if isinstance(temp_raw.get("settings"), dict) else {}
+                if opts.chart_settings:
+                    new_settings = dict(orig_settings)
+                    if not opts.colors:
+                        new_settings["color"] = DEFAULT_TEMP_COLOR
+                else:
+                    new_settings = {
+                        **DEFAULT_TEMP_SETTINGS,
+                        "color": orig_settings.get("color", DEFAULT_TEMP_COLOR) if opts.colors else DEFAULT_TEMP_COLOR,
+                    }
+                temp_dict["settings"] = new_settings
+                client.collection("project_temperatures").document(str(new_id)).set(temp_dict)
 
     return new_project
 

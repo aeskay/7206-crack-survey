@@ -184,3 +184,60 @@ export async function clearProjectTemperature(projectId) {
         deleteDoc(docRef).catch(e => console.warn('Background Firestore delete warning:', e));
     } catch (e) {}
 }
+
+/**
+ * Sync or copy temperature data for a newly cloned project.
+ * Uses the backend-copied Firestore document when present (warming local IndexedDB),
+ * or falls back to cloning any local-only IndexedDB temperature bundle.
+ * @param {string|number} sourceProjectId
+ * @param {string|number} targetProjectId
+ * @param {{ copyColors?: boolean, copyChartSettings?: boolean }} [options]
+ * @returns {Promise<void>}
+ */
+export async function cloneProjectTemperature(
+    sourceProjectId,
+    targetProjectId,
+    { copyColors = true, copyChartSettings = true } = {}
+) {
+    if (!sourceProjectId || !targetProjectId) return;
+
+    try {
+        const targetRef = doc(db, 'project_temperatures', String(targetProjectId));
+        const targetSnap = await getDoc(targetRef);
+        if (targetSnap.exists()) {
+            await set(getStorageKey(targetProjectId), targetSnap.data());
+            return;
+        }
+    } catch (err) {
+        console.warn('Could not verify cloned Firestore temperature doc:', err);
+    }
+
+    const localSource = await getProjectTemperature(sourceProjectId);
+    if (!localSource) return;
+
+    const origSettings =
+        localSource.settings && typeof localSource.settings === 'object'
+            ? localSource.settings
+            : {};
+
+    const clonedSettings = copyChartSettings
+        ? {
+              ...DEFAULT_TEMP_SETTINGS,
+              ...origSettings,
+              color: copyColors
+                  ? origSettings.color || DEFAULT_TEMP_SETTINGS.color
+                  : DEFAULT_TEMP_SETTINGS.color
+          }
+        : {
+              ...DEFAULT_TEMP_SETTINGS,
+              color: copyColors
+                  ? origSettings.color || DEFAULT_TEMP_SETTINGS.color
+                  : DEFAULT_TEMP_SETTINGS.color
+          };
+
+    await saveProjectTemperature(targetProjectId, {
+        ...localSource,
+        projectId: Number(targetProjectId),
+        settings: clonedSettings
+    });
+}
